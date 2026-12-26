@@ -39,10 +39,17 @@ import Base from '../../layouts/Base.astro'
 
 <script>
   import { marked } from 'marked'
+  import DOMPurify from 'dompurify'
+  import { esc } from '../../lib/escape'
 
   const API = import.meta.env.PUBLIC_API_URL || ''
-  const slug = window.location.pathname.replace(/^\/article\//, '').replace(/\/$/, '')
+  const slug = decodeSlug(window.location.pathname.replace(/^\/article\//, '').replace(/\/$/, ''))
   let currentItem: any = null
+
+  // El navegador entrega la ruta codificada; sin decodificarla, load() la codificaría dos veces.
+  function decodeSlug(s: string): string {
+    try { return decodeURIComponent(s) } catch { return s }
+  }
 
   async function load() {
     if (!slug) { show('error'); return }
@@ -59,12 +66,25 @@ import Base from '../../layouts/Base.astro'
     document.getElementById(id)!.style.display = 'block'
   }
 
+  // Las casillas de las listas de tareas son <input>, que se quita abajo: van como símbolo.
+  marked.use({ useNewRenderer: true, renderer: { checkbox: ({ checked }) => (checked ? '☑' : '☐') } })
+
+  // marked deja pasar HTML crudo y enlaces javascript:. DOMPurify quita lo que ejecuta
+  // código, y aquí también los estilos y formularios, que servirían para imitar un login.
+  function renderMarkdown(md: unknown): string {
+    return DOMPurify.sanitize(marked.parse(String(md ?? '')) as string, {
+      USE_PROFILES: { html: true },
+      FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select'],
+      FORBID_ATTR: ['style', 'class', 'id', 'name'],
+    })
+  }
+
   function render(item: any) {
     document.title = item.title + ' · Contenido'
 
     const meta = document.getElementById('article-meta')!
     meta.innerHTML = `
-      <span class="tag">${item.category || 'General'}</span>
+      <span class="tag">${esc(item.category || 'General')}</span>
       <span class="date">${new Date(item.createdAt).toLocaleString('es', { day:'numeric', month:'long', year:'numeric', hour:'2-digit', minute:'2-digit' })}</span>
     `
     document.getElementById('article-title')!.textContent = item.title
@@ -73,12 +93,12 @@ import Base from '../../layouts/Base.astro'
     if (item.excerpt) { excerptEl.textContent = item.excerpt }
     else { excerptEl.style.display = 'none' }
 
-    document.getElementById('article-body')!.innerHTML = marked.parse(item.content) as string
+    document.getElementById('article-body')!.innerHTML = renderMarkdown(item.content)
 
     const tagsEl = document.getElementById('article-tags')!
     if (item.tags?.length) {
       tagsEl.innerHTML = item.tags.map((t: string) =>
-        `<a href="/?q=${encodeURIComponent(t)}" style="color:var(--accent);font-size:.875rem">#${t}</a>`
+        `<a href="/?q=${encodeURIComponent(t)}" style="color:var(--accent);font-size:.875rem">#${esc(t)}</a>`
       ).join('')
     } else {
       tagsEl.style.display = 'none'

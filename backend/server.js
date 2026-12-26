@@ -8,6 +8,13 @@ const autogen = require('./api/autogen')
 const auth = require('./api/auth')
 
 const app = express()
+
+// Solo se cree X-Forwarded-For si quien conecta es el proxy de Coolify, que llega por la
+// red privada de Docker. req.ip es la primera dirección pública de derecha a izquierda:
+// la que anotó el proxy, no lo que el cliente haya escrito en la cabecera. No usar
+// `true`: tomaría la de la izquierda, que cualquiera puede inventar.
+app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal'])
+
 app.use(express.json())
 
 // CORS global: permite llamadas directas desde el frontend en cualquier origen.
@@ -35,6 +42,7 @@ function netlify(handler) {
       httpMethod: req.method,
       queryStringParameters: req.query || {},
       headers: req.headers,
+      ip: req.ip,
       body: req.body ? JSON.stringify(req.body) : null,
     }
     try {

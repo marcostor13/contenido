@@ -15,6 +15,8 @@ import Base from '../layouts/Base.astro'
 </Base>
 
 <script>
+  import { esc, articleUrl } from '../lib/escape'
+
   const API = import.meta.env.PUBLIC_API_URL || ''
 
   let allCategories: string[] = []
@@ -51,14 +53,14 @@ import Base from '../layouts/Base.astro'
     countEl.style.display = 'none'
 
     listEl.innerHTML = items.map(item => `
-      <a class="card" href="/article/${item.slug}">
+      <a class="card" href="${articleUrl(item.slug)}">
         <div class="card-meta">
-          <span class="tag">${item.category || 'General'}</span>
+          <span class="tag">${esc(item.category || 'General')}</span>
           <span class="date">${new Date(item.createdAt).toLocaleString('es', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' })}</span>
         </div>
-        <h2>${item.title}</h2>
-        ${item.excerpt ? `<p>${item.excerpt}</p>` : ''}
-        ${item.tags?.length ? `<div class="card-tags">${item.tags.slice(0,4).map((t:string) => `<span class="hash">#${t}</span>`).join('')}</div>` : ''}
+        <h2>${esc(item.title)}</h2>
+        ${item.excerpt ? `<p>${esc(item.excerpt)}</p>` : ''}
+        ${item.tags?.length ? `<div class="card-tags">${item.tags.slice(0,4).map((t:string) => `<span class="hash">#${esc(t)}</span>`).join('')}</div>` : ''}
       </a>
     `).join('')
   }
@@ -66,7 +68,7 @@ import Base from '../layouts/Base.astro'
   function renderCats(categories: string[]) {
     catsEl.innerHTML = [
       `<button class="tag ${!activeCategory ? 'active' : ''}" data-cat="">Todo</button>`,
-      ...categories.map(c => `<button class="tag ${activeCategory === c ? 'active' : ''}" data-cat="${c}">${c}</button>`)
+      ...categories.map(c => `<button class="tag ${activeCategory === c ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`)
     ].join('')
 
     catsEl.querySelectorAll('button').forEach(btn => {
