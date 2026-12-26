@@ -6,6 +6,7 @@ const generate = require('./api/generate')
 const settings = require('./api/settings')
 const autogen = require('./api/autogen')
 const auth = require('./api/auth')
+const social = require('./api/social')
 
 const app = express()
 app.use(express.json())
@@ -45,7 +46,8 @@ function netlify(handler) {
       res.send(body)
     } catch (e) {
       console.error('[handler error]', e.message)
-      res.status(500).json({ error: e.message })
+      // El detalle queda en el log: puede traer datos internos.
+      res.status(500).json({ error: 'Error interno' })
     }
   }
 }
@@ -54,6 +56,8 @@ app.all('/api/auth/login', netlify(auth.handler))
 app.all('/api/content', netlify(content.handler))
 app.all('/api/generate', netlify(generate.handler))
 app.all('/api/settings', netlify(settings.handler))
+app.all('/api/social/:action', (req, res) =>
+  netlify(event => social.handler({ ...event, action: req.params.action }))(req, res))
 
 // Healthcheck para Coolify
 app.get('/health', (_req, res) => res.json({ ok: true }))
@@ -69,6 +73,26 @@ cron.schedule('* * * * *', async () => {
   } catch (e) {
     console.error('[autogen cron error]', e.message)
   }
+})
+
+// Confirmación de lo publicado en redes: cada 15 minutos, sin solaparse.
+let verifying = false
+cron.schedule('*/15 * * * *', async () => {
+  if (verifying) return
+  verifying = true
+  try {
+    await social.verifyDue()
+  } catch (e) {
+    console.error('[social cron error]', e.message)
+  } finally {
+    verifying = false
+  }
+})
+
+// Cuerpo mal formado y otros errores de Express: sin traza hacia afuera.
+app.use((e, _req, res, _next) => {
+  const status = e.status >= 400 && e.status < 500 ? e.status : 500
+  res.status(status).json({ error: status === 500 ? 'Error interno' : 'Solicitud inválida' })
 })
 
 const PORT = process.env.PORT || 3000

@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro'
+import Social from '../components/Social.astro'
 ---
 <Base title="Admin · Contenido">
   <div id="login-view" class="login-wrap">
@@ -26,6 +27,8 @@ import Base from '../layouts/Base.astro'
       <button class="tab active" data-tab="list">Artículos</button>
       <button class="tab" data-tab="new">Nuevo</button>
       <button class="tab" data-tab="gen">Generar con IA</button>
+      <button class="tab" data-tab="publish">Publicar</button>
+      <button class="tab" data-tab="channels">Redes</button>
     </div>
 
     <!-- Lista -->
@@ -151,6 +154,8 @@ import Base from '../layouts/Base.astro'
       <button id="save-settings-btn" class="btn">Guardar configuración</button>
       <div id="settings-info" class="hint" style="margin-top:.75rem"></div>
     </div>
+
+    <Social />
   </div>
 </Base>
 
@@ -174,6 +179,7 @@ import Base from '../layouts/Base.astro'
     document.getElementById('login-view')!.style.display = 'none'
     document.getElementById('admin-view')!.style.display = 'block'
     loadList()
+    document.dispatchEvent(new CustomEvent('admin:ready'))
   }
 
   // Si ya hay token guardado, verificarlo contra el servidor.
@@ -238,9 +244,9 @@ import Base from '../layouts/Base.astro'
       const tab = (btn as HTMLElement).dataset.tab!
       document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'))
       btn.classList.add('active')
-      document.getElementById('tab-list')!.style.display = tab === 'list' ? 'block' : 'none'
-      document.getElementById('tab-new')!.style.display = tab === 'new' ? 'block' : 'none'
-      document.getElementById('tab-gen')!.style.display = tab === 'gen' ? 'block' : 'none'
+      for (const t of ['list', 'new', 'gen', 'publish', 'channels'])
+        document.getElementById(`tab-${t}`)!.style.display = tab === t ? 'block' : 'none'
+      document.dispatchEvent(new CustomEvent('admin:tab', { detail: tab }))
       if (tab === 'gen') loadSettings()
     })
   })
