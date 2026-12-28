@@ -155,6 +155,8 @@ import Base from '../layouts/Base.astro'
 </Base>
 
 <script>
+  import { esc, articleUrl } from '../lib/escape'
+
   // ——— Auth con JWT ———
   const API = import.meta.env.PUBLIC_API_URL || ''
   const TOKEN_KEY = 'admin_jwt'
@@ -204,6 +206,8 @@ import Base from '../layouts/Base.astro'
       ;(document.getElementById('pwd-input') as HTMLInputElement).value = ''
       showAdmin()
     } else {
+      const data = await res.json().catch(() => ({}))
+      errEl.textContent = data.error || 'No se pudo entrar'
       errEl.style.display = 'block'
     }
   }
@@ -260,12 +264,12 @@ import Base from '../layouts/Base.astro'
     el.innerHTML = items.map((item: any) => `
       <div class="card" style="display:flex;align-items:center;gap:.75rem;cursor:default">
         <div style="flex:1;min-width:0">
-          <a href="/article/${item.slug}" style="font-weight:600;color:#fff;font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">
-            ${item.title}
+          <a href="${articleUrl(item.slug)}" style="font-weight:600;color:#fff;font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block">
+            ${esc(item.title)}
           </a>
-          <span class="date">${item.category} · ${new Date(item.createdAt).toLocaleString('es', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' })}</span>
+          <span class="date">${esc(item.category)} · ${new Date(item.createdAt).toLocaleString('es', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' })}</span>
         </div>
-        <button class="btn danger" style="padding:.35rem .7rem;font-size:.78rem;flex-shrink:0" data-id="${item._id}">Eliminar</button>
+        <button class="btn danger" style="padding:.35rem .7rem;font-size:.78rem;flex-shrink:0" data-id="${esc(item._id)}">Eliminar</button>
       </div>
     `).join('')
 
@@ -273,7 +277,7 @@ import Base from '../layouts/Base.astro'
       btn.addEventListener('click', async () => {
         if (!confirm('¿Eliminar este artículo?')) return
         const id = (btn as HTMLElement).dataset.id!
-        await apiFetch(`${API}/api/content?id=${id}`, { method: 'DELETE', headers: authHeaders() })
+        await apiFetch(`${API}/api/content?id=${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() })
         loadList()
       })
     })
@@ -360,7 +364,7 @@ import Base from '../layouts/Base.astro'
       })
       const data = await res.json()
       if (res.ok && data.article) {
-        genStatus.innerHTML = `✅ Generado con <b>${data.article.generatedBy}</b>: <a href="/article/${data.article.slug}" style="color:var(--accent)">${data.article.title}</a>`
+        genStatus.innerHTML = `✅ Generado con <b>${esc(data.article.generatedBy)}</b>: <a href="${articleUrl(data.article.slug)}" style="color:var(--accent)">${esc(data.article.title)}</a>`
         ;(document.getElementById('g-topic') as HTMLInputElement).value = ''
         ;(document.getElementById('g-reference') as HTMLTextAreaElement).value = ''
         loadList()
@@ -384,9 +388,9 @@ import Base from '../layouts/Base.astro'
       const data = await res.json()
       if (res.ok && Array.isArray(data.results)) {
         const lines = data.results.map((r: any) => {
-          if (r.ok && r.article) return `✅ <b>${r.section}</b>: <a href="/article/${r.article.slug}" style="color:var(--accent)">${r.article.title}</a>`
-          if (r.skipped) return `ℹ️ <b>${r.section}</b>: omitido (${r.reason})`
-          if (r.error) return `❌ <b>${r.section}</b>: ${r.message}`
+          if (r.ok && r.article) return `✅ <b>${esc(r.section)}</b>: <a href="${articleUrl(r.article.slug)}" style="color:var(--accent)">${esc(r.article.title)}</a>`
+          if (r.skipped) return `ℹ️ <b>${esc(r.section)}</b>: omitido (${esc(r.reason)})`
+          if (r.error) return `❌ <b>${esc(r.section)}</b>: ${esc(r.message)}`
           return ''
         }).filter(Boolean)
         genStatus.innerHTML = lines.join('<br>') || 'Sin resultados.'
@@ -432,10 +436,10 @@ import Base from '../layouts/Base.astro'
     const freqTxt = freq % 60 === 0 ? `${freq / 60} h` : `${freq} min`
     const modo = `${settings.sectionsPerCycle || 2} secciones por ciclo (rotando)`
     settingsInfo.innerHTML =
-      `Motores conectados: <b>${prov}</b><br>Frecuencia: cada <b>${freqTxt}</b> · ${modo}<br>Última generación automática: ${last}` +
-      (pb ? `<br>🧠 Aprendizaje: ${pb.runs || 0} ciclos · actualizado ${pb.updatedAt ? new Date(pb.updatedAt).toLocaleString('es') : '-'}` : '') +
-      (settings.lastError ? `<br><span style="color:#f85149">Último error: ${settings.lastError}</span>` : '') +
-      (settings.lastLearnError ? `<br><span style="color:#f85149">Error de aprendizaje: ${settings.lastLearnError}</span>` : '')
+      `Motores conectados: <b>${esc(prov)}</b><br>Frecuencia: cada <b>${esc(freqTxt)}</b> · ${esc(modo)}<br>Última generación automática: ${last}` +
+      (pb ? `<br>🧠 Aprendizaje: ${esc(pb.runs || 0)} ciclos · actualizado ${pb.updatedAt ? new Date(pb.updatedAt).toLocaleString('es') : '-'}` : '') +
+      (settings.lastError ? `<br><span style="color:#f85149">Último error: ${esc(settings.lastError)}</span>` : '') +
+      (settings.lastLearnError ? `<br><span style="color:#f85149">Error de aprendizaje: ${esc(settings.lastLearnError)}</span>` : '')
   }
 
   document.getElementById('save-settings-btn')!.addEventListener('click', async () => {
