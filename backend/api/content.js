@@ -10,6 +10,10 @@ async function col() {
   if (!client) {
     client = new MongoClient(process.env.MONGODB_URI, { family: 4 })
     await client.connect()
+    // La búsqueda ($text) falla sin este índice, y una base nueva no lo trae.
+    await client.db('content').collection('articles')
+      .createIndex({ title: 'text', excerpt: 'text', content: 'text', tags: 'text' }, { default_language: 'spanish' })
+      .catch(e => console.warn('[content] índice de búsqueda:', e.message))
   }
   return client.db('content').collection('articles')
 }
