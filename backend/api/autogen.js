@@ -1,4 +1,4 @@
-// Scheduled Function de Netlify: corre cada minuto (ver schedule en netlify.toml).
+// Corrida automática: server.js la llama cada minuto con node-cron.
 // Para no exceder el límite de tiempo de las funciones, cada corrida hace UN solo
 // paso pesado (aprendizaje o una sección). Solo genera si está activado y si pasó la
 // frecuencia configurada en el administrador. La frecuencia es configurable desde la
