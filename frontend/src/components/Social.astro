@@ -1,0 +1,225 @@
+---
+// Pestañas «Redes» y «Publicar» del panel. Todo texto que viene del servidor se
+// inserta con textContent: puede traer mensajes de las redes.
+---
+<div id="tab-channels" style="display:none">
+  <div class="hint">Conecta cada red con su autorización oficial. «Comprobar» solo lee: nunca publica.</div>
+  <p id="connect-msg" class="hint" style="display:none" role="status"></p>
+  <div id="channels-list" class="list"><div class="spinner"></div></div>
+</div>
+
+<div id="tab-publish" style="display:none">
+  <h3 style="margin:0 0 .75rem">Nueva pieza</h3>
+  <div class="field">
+    <label class="label" for="p-source">Video editado</label>
+    <select id="p-source" class="input"><option value="">— Usar un enlace —</option></select>
+  </div>
+  <div class="field">
+    <label class="label" for="p-video">Enlace público del video (MP4 vertical, hasta 300 MB, 3-90 s)</label>
+    <input id="p-video" type="url" class="input" placeholder="https://…/video.mp4" />
+  </div>
+  <video id="p-preview" controls playsinline preload="metadata" style="display:none;max-height:360px;max-width:100%;border-radius:8px;margin-bottom:1rem"></video>
+  <div class="field"><label class="label" for="p-title">Título *</label><input id="p-title" class="input" maxlength="200" /></div>
+  <div class="field"><label class="label" for="p-tags">Hashtags (separados por coma, sin #)</label><input id="p-tags" class="input" placeholder="IA, Productividad" /></div>
+
+  <fieldset style="border:0;padding:0;margin:0 0 1rem">
+    <legend class="label">Redes y textos</legend>
+    <div id="p-channels" class="list"></div>
+  </fieldset>
+  <button id="p-save" class="btn">Guardar borrador</button>
+  <div class="date" style="margin-top:.5rem">Guardar no publica: después revisas y apruebas.</div>
+
+  <hr class="divider" style="margin:2rem 0" />
+  <h3 style="margin:0 0 .75rem">Piezas</h3>
+  <div id="pieces-list" class="list"><div class="spinner"></div></div>
+</div>
+
+<script>
+  import { $, GREEN, AMBER, RED, GRAY, NAMES, badge, button, card, client, el, failed, goTab, head, line, link, row, when } from '../lib/ui'
+  const api = client('social'), studio = client('studio')
+
+  // ——— Redes ———
+  async function loadChannels() {
+    const { channels } = await api('GET', 'channels')
+    $('channels-list').replaceChildren(...channels.map(renderChannel))
+  }
+
+  function renderChannel(c: any) {
+    const state = c.lastError ? ['Hay que arreglar', RED]
+      : !c.connected ? ['Sin conectar', GRAY]
+      : c.check?.state === 'ready' ? ['Lista', GREEN]
+      : c.check?.state === 'missing' ? ['Falta algo', RED]
+      : c.check?.state === 'unknown' ? ['No se pudo comprobar', AMBER] : ['Sin comprobar', AMBER]
+    const connect = async () => { location.href = (await api('POST', 'connect', { channel: c.channel })).url }
+    return card(
+      head(c.name, badge(state[0], state[1])),
+      c.account ? line(c.account) : null,
+      c.connected ? null : line(c.needs),
+      c.serverMissing.length ? line('Falta en el servidor: ' + c.serverMissing.join(', '), AMBER) : null,
+      c.lastError ? line(c.lastError, RED) : null,
+      ...(c.check?.missing || []).filter((m: string) => m !== c.lastError).map((m: string) => line('Falta: ' + m, RED)),
+      ...(c.check?.notes || []).map((n: string) => line(n)),
+      c.check ? line('Comprobada: ' + when(c.check.at)) : null,
+      c.options ? line('Elige la Página:', '#fff') : null,
+      c.options ? row(...c.options.map((o: any) => button(o.name + (o.instagram ? ` · ${o.instagram}` : ''),
+        async () => { await api('POST', 'select', { id: o.id }); await loadChannels() }, 'btn'))) : null,
+      row(
+        button(c.connected ? 'Volver a conectar' : 'Conectar', connect, c.connected ? 'btn ghost' : 'btn'),
+        c.connected ? button('Comprobar', async () => { await api('POST', 'check', { channel: c.channel }); await loadChannels() }) : null,
+        c.connected ? button('Desconectar', async () => {
+          if (!confirm(`¿Desconectar ${c.name}?`)) return
+          await api('POST', 'disconnect', { channel: c.channel }); await loadChannels()
+        }, 'btn danger') : null,
+      ),
+    )
+  }
+
+  // ——— Nueva pieza ———
+  const FIELDS: Record<string, [string, string, number, boolean?][]> = {
+    youtube: [['youtubeTitle', 'Título del Short', 100, true], ['youtubeDescription', 'Descripción', 4500]],
+    facebook: [['facebook', 'Texto del reel', 5000]],
+    instagram: [['instagram', 'Texto del reel', 2200]],
+    linkedin: [['linkedin', 'Texto de la publicación', 3000]],
+    tiktok: [['tiktok', 'Texto para copiar en TikTok (el borrador llega sin texto)', 2200]],
+  }
+  $('p-channels').append(...Object.keys(FIELDS).map(ch => {
+    const box = el('input', { type: 'checkbox', id: `p-on-${ch}`, style: 'accent-color:var(--accent);width:16px;height:16px' }) as HTMLInputElement
+    const inputs = el('div', { style: 'display:none;margin-top:.75rem' }, ...FIELDS[ch].map(([key, label, max, oneLine]) => {
+      const input = el(oneLine ? 'input' : 'textarea', { id: `p-t-${key}`, className: 'input', maxLength: max, ...(oneLine ? {} : { rows: 4 }) })
+      return el('div', { className: 'field' }, el('label', { className: 'label', htmlFor: input.id, textContent: label }), input)
+    }))
+    box.onchange = () => { inputs.style.display = box.checked ? 'block' : 'none' }
+    return card(el('label', { style: 'display:flex;gap:.6rem;align-items:center;cursor:pointer' }, box, NAMES[ch]), inputs)
+  }))
+
+  const preview = () => {
+    const url = $('p-video').value.trim()
+    const v = $<HTMLVideoElement>('p-preview')
+    v.style.display = url.startsWith('https://') ? 'block' : 'none'
+    if (url.startsWith('https://')) v.src = url
+  }
+  // En `input`, no en `change`: si apareciera al salir del campo, movería lo que se está pulsando.
+  $('p-video').addEventListener('input', preview)
+
+  // Los textos llegan del guion; se revisan aquí antes de guardar.
+  let source: { videoId: string, videoUrl: string } | null = null
+  async function pick(id: string) {
+    source = null
+    if (!id) return
+    const d = await studio('GET', `draft?id=${encodeURIComponent(id)}`)
+    source = d
+    $('p-video').value = d.videoUrl
+    $('p-title').value = d.title
+    $('p-tags').value = d.hashtags.join(', ')
+    for (const list of Object.values(FIELDS)) for (const [k] of list) $(`p-t-${k}`).value = d.texts[k] || ''
+    preview()
+  }
+  $('p-source').addEventListener('change', () => pick($('p-source').value).catch(e => alert(e.message)))
+  async function loadSources(selected = $('p-source').value) {
+    const { videos } = await studio('GET', 'videos')
+    $<HTMLSelectElement>('p-source').replaceChildren(new Option('— Usar un enlace —', ''),
+      ...videos.filter((v: any) => v.status === 'ready').map((v: any) => new Option(`${v.title || 'Sin guion'} · ${Math.round(v.outSeconds)} s`, v._id)))
+    $('p-source').value = selected
+  }
+  document.addEventListener('studio:publish', async (e) => {
+    const id = (e as CustomEvent).detail
+    goTab('publish')
+    try { await loadSources(id); await pick(id) } catch (err: any) { alert(err.message) }
+  })
+
+  $('p-save').addEventListener('click', async () => {
+    const save = $<HTMLButtonElement>('p-save')
+    save.disabled = true
+    try {
+      const texts = Object.fromEntries(Object.values(FIELDS).flat().map(([k]) => [k, $(`p-t-${k}`).value]))
+      await api('POST', 'pieces', {
+        title: $('p-title').value, videoUrl: $('p-video').value, videoId: source?.videoUrl === $('p-video').value ? source?.videoId : undefined,
+        hashtags: $('p-tags').value.split(','), texts, channels: Object.keys(FIELDS).filter(ch => $(`p-on-${ch}`).checked),
+      })
+      for (const id of ['p-title', 'p-tags', 'p-video', 'p-source', ...Object.keys(texts).map(k => `p-t-${k}`)]) $(id).value = ''
+      source = null
+      preview()
+      await loadPieces()
+      $('pieces-list').scrollIntoView({ behavior: 'smooth' })
+    } catch (e: any) { alert(e.message) }
+    save.disabled = false
+  })
+
+  // ——— Piezas ———
+  function status(p: any): [string, string] {
+    if (p.status === 'pending') return ['Sin publicar', GRAY]
+    if (p.status === 'publishing') return ['Publicando…', AMBER]
+    if (p.status === 'failed') return ['Falló', RED]
+    if (p.status === 'unconfirmed') return ['No se sabe si salió', AMBER]
+    return ({ verified: ['Confirmada', GREEN], limited: ['Falta un paso', AMBER], unverifiable: ['Sin confirmar', AMBER] } as any)[p.verification?.state] || ['Por confirmar', AMBER]
+  }
+
+  function renderPiece(piece: any) {
+    const posts = Object.entries<any>(piece.posts)
+    const draft = posts.every(([, p]) => p.status === 'pending')
+    const pending = posts.filter(([, p]) => p.status === 'pending').map(([c]) => NAMES[c])
+    const published = posts.some(([, p]) => p.status === 'published' && ['processing', 'limited'].includes(p.verification?.state))
+    return card(
+      head(piece.title, el('span', { className: 'date', textContent: when(piece.createdAt), style: 'white-space:nowrap' })),
+      link(piece.videoUrl, 'Ver video'),
+      ...posts.map(([ch, p]) => {
+        const text = ch === 'youtube' ? `${piece.texts.youtubeTitle}\n\n${piece.texts.youtubeDescription}` : piece.texts[ch]
+        return el('div', { style: 'border-top:1px solid var(--border);margin-top:.75rem;padding-top:.6rem' },
+          head(NAMES[ch], badge(...status(p))),
+          p.error ? line(p.error, RED) : null,
+          p.verification?.detail ? line(p.verification.detail) : null,
+          p.url ? link(p.url, 'Abrir publicación') : null,
+          el('details', { style: 'margin-top:.35rem' }, el('summary', { textContent: 'Ver texto', style: 'cursor:pointer;font-size:.8rem;color:var(--muted)' }),
+            el('div', { textContent: `${text}\n\n${piece.hashtags.map((h: string) => '#' + h).join(' ')}`, style: 'white-space:pre-wrap;font-size:.82rem;margin-top:.35rem;overflow-wrap:anywhere' })),
+          ['failed', 'unconfirmed'].includes(p.status) ? row(button('Reintentar', async () => {
+            if (!confirm(`Abre ${NAMES[ch]} y mira que «${piece.title}» no haya salido.\n\n¿Confirmas que NO está publicada y quieres publicarla otra vez?`)) return
+            await api('POST', 'retry', { id: piece._id, channel: ch, checked: true }); await loadPieces()
+          })) : null,
+        )
+      }),
+      row(
+        pending.length ? button('Aprobar y publicar', async () => {
+          if (!confirm(`Se publicará «${piece.title}» en: ${pending.join(', ')}.\n\n¿Publicar ahora?`)) return
+          await api('POST', 'approve', { id: piece._id }); await loadPieces()
+        }, 'btn') : null,
+        published ? button('Comprobar ahora', async () => { await api('POST', 'verify', { id: piece._id }); await loadPieces() }) : null,
+        draft ? button('Eliminar borrador', async () => {
+          if (!confirm('¿Eliminar este borrador?')) return
+          await api('DELETE', `pieces?id=${piece._id}`); await loadPieces()
+        }, 'btn danger') : null,
+      ),
+    )
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  async function loadPieces() {
+    clearTimeout(timer)
+    const { pieces } = await api('GET', 'pieces')
+    $('pieces-list').replaceChildren(...(pieces.length ? pieces.map(renderPiece) : [el('p', { className: 'empty', textContent: 'Sin piezas aún' })]))
+    // Mientras algo se esté publicando, refrescar solo.
+    if (pieces.some((p: any) => Object.values<any>(p.posts).some(x => x.status === 'publishing')))
+      timer = setTimeout(() => { if ($('tab-publish').style.display !== 'none') loadPieces().catch(() => {}) }, 5000)
+  }
+
+  document.addEventListener('admin:tab', (e) => {
+    const tab = (e as CustomEvent).detail
+    if (tab === 'channels') loadChannels().catch(failed('channels-list'))
+    if (tab === 'publish') {
+      loadChannels().catch(() => {})
+      loadSources().catch(() => {})
+      loadPieces().catch(failed('pieces-list'))
+    }
+  })
+
+  // Vuelta de la autorización de una red.
+  const params = new URLSearchParams(location.search)
+  const result = params.get('social')
+  if (result) {
+    const box = $('connect-msg')
+    box.style.display = 'block'
+    box.textContent = result === 'ok' ? 'Red conectada. Pulsa «Comprobar» para ver si está lista.'
+      : result === 'choose' ? 'Administras varias Páginas: elige una en Facebook.' : `No se pudo conectar: ${params.get('message') || ''}`
+    history.replaceState(null, '', location.pathname)
+    document.addEventListener('admin:ready', () => goTab('channels'), { once: true })
+  }
+</script>

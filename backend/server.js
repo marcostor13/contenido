@@ -1,84 +1,37 @@
-const express = require('express')
 const cron = require('node-cron')
-
-const content = require('./api/content')
-const generate = require('./api/generate')
-const settings = require('./api/settings')
-const autogen = require('./api/autogen')
+const { createApp } = require('./app')
 const auth = require('./api/auth')
+const socialApi = require('./api/social')
+const studioApi = require('./api/studio')
+const { mongoRepo } = require('./api/lib/repo')
+const { createService } = require('./api/lib/social/service')
+const { createStudio } = require('./api/lib/studio')
+const store = require('./api/lib/social/store')
+const mail = require('./api/lib/social/mail')
 
-const app = express()
+const studio = createStudio({ repo: mongoRepo(), store, mail })
+const social = createService({ store, mail, pieceExtra: studio.pieceExtra })
+const app = createApp({ auth: auth.handler, social: socialApi.createHandler(social), studio: studioApi.createHandler(studio.x), go: socialApi.createGo(store) })
 
-// Solo se cree X-Forwarded-For si quien conecta es el proxy de Coolify, que llega por la
-// red privada de Docker. req.ip es la primera dirección pública de derecha a izquierda:
-// la que anotó el proxy, no lo que el cliente haya escrito en la cabecera. No usar
-// `true`: tomaría la de la izquierda, que cualquiera puede inventar.
-app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal'])
-
-app.use(express.json())
-
-// CORS global: permite llamadas directas desde el frontend en cualquier origen.
-app.use((_req, res, next) => {
-  res.set('Access-Control-Allow-Origin', '*')
-  next()
-})
-
-// Preflight OPTIONS global: debe ir ANTES de las rutas para interceptar el
-// preflight que el navegador envía cuando hay un header Authorization.
-app.options('*', (_req, res) => {
-  res.set({
-    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-    'Access-Control-Max-Age': '86400',
-  }).sendStatus(204)
-})
-
-// Convierte el formato de evento de Netlify Functions a Express y viceversa.
-// Los handlers existentes no se modifican: siguen recibiendo un "event" y devolviendo
-// { statusCode, headers, body }. Este adaptador hace la traducción en los dos sentidos.
-function netlify(handler) {
-  return async (req, res) => {
-    const event = {
-      httpMethod: req.method,
-      queryStringParameters: req.query || {},
-      headers: req.headers,
-      ip: req.ip,
-      body: req.body ? JSON.stringify(req.body) : null,
-    }
-    try {
-      const result = await handler(event)
-      const { statusCode = 200, headers = {}, body = '' } = result
-      res.status(statusCode)
-      Object.entries(headers).forEach(([k, v]) => res.set(k, v))
-      res.send(body)
-    } catch (e) {
-      console.error('[handler error]', e.message)
-      res.status(500).json({ error: e.message })
-    }
-  }
+// Tareas programadas: ninguna se solapa consigo misma.
+function every(when, name, fn) {
+  let busy = false
+  cron.schedule(when, async () => {
+    if (busy) return
+    busy = true
+    try { await fn() } catch (e) { console.error(`[${name}]`, e.message) } finally { busy = false }
+  })
 }
-
-app.all('/api/auth/login', netlify(auth.handler))
-app.all('/api/content', netlify(content.handler))
-app.all('/api/generate', netlify(generate.handler))
-app.all('/api/settings', netlify(settings.handler))
-
-// Healthcheck para Coolify
-app.get('/health', (_req, res) => res.json({ ok: true }))
-
-// Cron de autogen: corre cada minuto.
-// El on/off y la frecuencia real se controlan desde la base de datos; cada
-// corrida sale de inmediato si no corresponde generar todavía.
-cron.schedule('* * * * *', async () => {
-  try {
-    const result = await autogen.handler()
-    console.log('[autogen cron]', result.body)
-  } catch (e) {
-    console.error('[autogen cron error]', e.message)
-  }
-})
+every('*/15 * * * *', 'confirmar', () => social.verifyDue())
+every('20 * * * *', 'métricas', () => social.metricsDue())
+every('5 * * * *', 'semanal', () => studio.weekly())
+every('40 8 * * *', 'limpieza', () => studio.cleanup())
 
 const PORT = process.env.PORT || 3000
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Backend corriendo en http://0.0.0.0:${PORT}`)
+  console.log(`Backend corriendo en el puerto ${PORT}`)
+  // Si la base todavía no responde, se insiste: un trabajo a medias bloquearía los siguientes.
+  const recover = () => studio.jobs.recover().catch(e => { console.error('[trabajos]', e.message); setTimeout(recover, 15_000).unref() })
+  if (process.env.MONGODB_URI) recover()
+  else console.error('Falta MONGODB_URI')
 })

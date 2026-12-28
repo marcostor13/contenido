@@ -1,16 +1,12 @@
 ---
-interface Props {
-  title?: string
-  description?: string
-}
-const { title = 'Contenido', description = 'Mi base de conocimiento personal' } = Astro.props
+const { title = 'Contenido' } = Astro.props
 ---
 <!doctype html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content={description} />
+  <meta name="robots" content="noindex, nofollow" />
   <title>{title}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -20,10 +16,7 @@ const { title = 'Contenido', description = 'Mi base de conocimiento personal' } 
   <header class="header">
     <div class="header-inner">
       <a href="/" class="logo">contenido<span>.</span></a>
-      <nav class="nav">
-        <a href="/">inicio</a>
-        <a href="/admin">admin</a>
-      </nav>
+      <button id="logout-btn" class="btn ghost small" style="display:none">Salir</button>
     </div>
   </header>
   <main class="container">

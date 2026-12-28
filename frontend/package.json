@@ -8,8 +8,6 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "astro": "^5.8.0",
-    "dompurify": "^3.5.2",
-    "marked": "^13.0.0"
+    "astro": "^5.8.0"
   }
 }

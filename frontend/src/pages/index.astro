@@ -1,90 +1,71 @@
 ---
 import Base from '../layouts/Base.astro'
+import Social from '../components/Social.astro'
+import Studio from '../components/Studio.astro'
+const tabs = [['ideas', 'Ideas'], ['scripts', 'Guiones'], ['videos', 'Videos'], ['publish', 'Publicar'], ['results', 'Resultados'], ['channels', 'Redes'], ['settings', 'Ajustes']]
 ---
-<Base>
-  <div class="search-wrap">
-    <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-      <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
-    </svg>
-    <input id="search" type="search" class="input" placeholder="Buscar..." />
-  </div>
+<Base title="Contenido">
+  <form id="login-view" class="login-wrap">
+    <div class="login-box">
+      <h1>Entrar</h1>
+      <div class="field"><input id="pwd-input" type="password" class="input" placeholder="Contraseña" aria-label="Contraseña" autocomplete="current-password" /></div>
+      <button id="login-btn" class="btn" style="width:100%">Entrar</button>
+      <p id="login-error" class="line" style="color:#f87171" role="alert"></p>
+    </div>
+  </form>
 
-  <div id="categories" class="categories"></div>
-  <div id="list" class="list"><div class="spinner"></div></div>
-  <p id="count" class="empty" style="display:none"></p>
+  <div id="admin-view" style="display:none">
+    <div class="tabs" role="tablist">
+      {tabs.map(([id, name], i) => <button class:list={['tab', { active: !i }]} data-tab={id} role="tab">{name}</button>)}
+    </div>
+    <div id="jobs" class="jobs" role="status"></div>
+    <Studio />
+    <Social />
+  </div>
 </Base>
 
 <script>
-  import { esc, articleUrl } from '../lib/escape'
+  import { $, API, authHeader, token, goTab } from '../lib/ui'
 
-  const API = import.meta.env.PUBLIC_API_URL || ''
-
-  let allCategories: string[] = []
-  let activeCategory = ''
-  let searchTimer: ReturnType<typeof setTimeout>
-
-  const listEl = document.getElementById('list')!
-  const catsEl = document.getElementById('categories')!
-  const countEl = document.getElementById('count')!
-  const searchEl = document.getElementById('search') as HTMLInputElement
-
-  async function load(q = '', category = '') {
-    listEl.innerHTML = '<div class="spinner"></div>'
-    const params = new URLSearchParams()
-    if (q) params.set('q', q)
-    if (category) params.set('category', category)
-    const res = await fetch(`${API}/api/content?` + params)
-    const data = await res.json()
-    render(data.items, data.categories)
+  function show(inside: boolean) {
+    $('login-view').style.display = inside ? 'none' : 'flex'
+    $('admin-view').style.display = inside ? 'block' : 'none'
+    $('logout-btn').style.display = inside ? '' : 'none'
+    if (!inside) return
+    goTab('ideas')
+    document.dispatchEvent(new CustomEvent('admin:ready'))
   }
 
-  function render(items: any[], categories: string[]) {
-    if (!allCategories.length && categories.length) {
-      allCategories = categories
-      renderCats(categories)
-    }
-
-    if (!items.length) {
-      listEl.innerHTML = ''
-      countEl.textContent = searchEl.value ? `Sin resultados para "${searchEl.value}"` : 'Aún no hay contenido.'
-      countEl.style.display = 'block'
-      return
-    }
-    countEl.style.display = 'none'
-
-    listEl.innerHTML = items.map(item => `
-      <a class="card" href="${articleUrl(item.slug)}">
-        <div class="card-meta">
-          <span class="tag">${esc(item.category || 'General')}</span>
-          <span class="date">${new Date(item.createdAt).toLocaleString('es', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' })}</span>
-        </div>
-        <h2>${esc(item.title)}</h2>
-        ${item.excerpt ? `<p>${esc(item.excerpt)}</p>` : ''}
-        ${item.tags?.length ? `<div class="card-tags">${item.tags.slice(0,4).map((t:string) => `<span class="hash">#${esc(t)}</span>`).join('')}</div>` : ''}
-      </a>
-    `).join('')
-  }
-
-  function renderCats(categories: string[]) {
-    catsEl.innerHTML = [
-      `<button class="tag ${!activeCategory ? 'active' : ''}" data-cat="">Todo</button>`,
-      ...categories.map(c => `<button class="tag ${activeCategory === c ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`)
-    ].join('')
-
-    catsEl.querySelectorAll('button').forEach(btn => {
-      btn.addEventListener('click', () => {
-        activeCategory = (btn as HTMLButtonElement).dataset.cat || ''
-        catsEl.querySelectorAll('button').forEach(b => b.classList.remove('active'))
-        btn.classList.add('active')
-        load(searchEl.value, activeCategory)
-      })
+  document.querySelectorAll<HTMLElement>('.tab').forEach(btn => btn.addEventListener('click', () => {
+    document.querySelectorAll<HTMLElement>('.tab').forEach(b => {
+      const on = b === btn
+      b.classList.toggle('active', on)
+      b.setAttribute('aria-selected', String(on))
+      $(`tab-${b.dataset.tab}`).style.display = on ? 'block' : 'none'
     })
-  }
+    btn.scrollIntoView({ block: 'nearest', inline: 'center' })
+    document.dispatchEvent(new CustomEvent('admin:tab', { detail: btn.dataset.tab }))
+  }))
 
-  searchEl.addEventListener('input', () => {
-    clearTimeout(searchTimer)
-    searchTimer = setTimeout(() => load(searchEl.value, activeCategory), 350)
+  $('login-view').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const error = $('login-error'), pwd = $('pwd-input')
+    error.textContent = ''
+    if (!pwd.value) return
+    try {
+      const res = await fetch(`${API}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pwd.value }) })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) { error.textContent = data.error || 'No se pudo entrar'; return }
+      token.set(data.token)
+      pwd.value = ''
+      show(true)
+    } catch { error.textContent = 'Sin conexión con el servidor' }
   })
+  $('logout-btn').addEventListener('click', () => { token.clear(); location.reload() })
 
-  load()
+  if (token.get()) fetch(`${API}/api/studio/state`, { headers: authHeader() }).then(res => {
+    if (res.ok) show(true)
+    else if (res.status === 401) token.clear()
+    else $('login-error').textContent = 'El servidor no responde bien: prueba en un momento'
+  }).catch(() => { $('login-error').textContent = 'Sin conexión con el servidor' })
 </script>
