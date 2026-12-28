@@ -107,7 +107,7 @@ genera para entrar en ese tope **ya formateado** (título en negrita + cuerpo + 
 
 ## Cron configurable
 
-- La Scheduled Function de Netlify `autogen` corre **cada minuto** (`netlify.toml`). Es la
+- El backend ejecuta `autogen` **cada minuto** con `node-cron` (`backend/server.js`). Es la
   resolución mínima: el cron base define cada cuánto se *revisa* si toca generar.
 - El on/off y la **frecuencia real** (cada cuántos **minutos** genera) se controlan desde el
   administrador → pestaña **Generar con IA** → *Automatización (cron)*. La función solo
@@ -158,7 +158,7 @@ forzado, el resto queda como respaldo ordenado por prioridad (Groq siempre al fi
 | `GROQ_MODEL` | no | Modelo Groq (default `llama-3.3-70b-versatile`). |
 | `GEMINI_MODEL` | no | Modelo Gemini (default `gemini-2.0-flash`). |
 
-> Configurá **al menos una** de las keys de IA en Netlify. Si ponés varias, el gateway
+> Configurá **al menos una** de las keys de IA en el backend (Coolify). Si ponés varias, el gateway
 > reparte la carga (round-robin) y hace **failover automático**: si un proveedor no
 > responde (saldo, clave, límite o timeout), reintenta con el siguiente.
 > Groq y Gemini son **gratuitos**, ideales como respaldo sin costo.

@@ -66,8 +66,7 @@ app.all('/api/settings', netlify(settings.handler))
 // Healthcheck para Coolify
 app.get('/health', (_req, res) => res.json({ ok: true }))
 
-// Cron: equivalente al Netlify Scheduled Function de autogen.
-// Corre cada minuto (igual que el schedule "* * * * *" en netlify.toml).
+// Cron de autogen: corre cada minuto.
 // El on/off y la frecuencia real se controlan desde la base de datos; cada
 // corrida sale de inmediato si no corresponde generar todavía.
 cron.schedule('* * * * *', async () => {
