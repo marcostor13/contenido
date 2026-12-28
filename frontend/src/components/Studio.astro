@@ -1,0 +1,337 @@
+---
+// Pestañas Ideas, Guiones, Videos, Resultados y Ajustes.
+---
+<div id="tab-ideas" style="display:none"></div>
+<div id="tab-scripts" style="display:none"></div>
+<div id="tab-videos" style="display:none"></div>
+<div id="tab-results" style="display:none"></div>
+<div id="tab-settings" style="display:none"></div>
+
+<script>
+  import { $, API, AMBER, GRAY, GREEN, NAMES, RED, badge, button, card, client, details, el, empty, field, goTab, head, line, link, row, select, send, when } from '../lib/ui'
+  const api = client('studio')
+  const JOBS: Record<string, string> = { radar: 'Radar de ideas', matrix: 'Análisis de creadores', script: 'Guion', analyze: 'Análisis del video', render: 'Edición del video', style: 'Estilo', report: 'Informe' }
+  const section = (title: string, ...c: any[]) => el('div', { className: 'section' }, el('h3', { textContent: title }), ...c)
+  const list = (items: Node[], none: string) => el('div', { className: 'list' }, ...(items.length ? items : [empty(none)]))
+  const split = (v: string) => v.split('\n').map(s => s.trim()).filter(Boolean)
+  const opened = new Set<string>() // tarjetas abiertas: se conservan al refrescar
+  const fold = (key: string, title: string, ...c: any[]) => {
+    const d = details(title, ...c) as HTMLDetailsElement
+    d.open = opened.has(key)
+    d.ontoggle = () => { d.open ? opened.add(key) : opened.delete(key) }
+    return d
+  }
+
+  // ——— trabajos y refresco ———
+  let current = 'ideas', dirty = false, last = '', timer: any, seen = ''
+  const PANES: Record<string, () => Promise<[string, () => Node[]]>> = {}
+
+  // Sin `force`, solo repinta si algo cambió y no hay cambios tuyos sin guardar.
+  async function load(force = false) {
+    const tab = current
+    if (!PANES[tab]) return
+    try {
+      const [key, view] = await PANES[tab]()
+      if (tab !== current || (!force && (key === last || dirty))) return
+      last = key; dirty = false
+      $(`tab-${tab}`).replaceChildren(...view())
+    } catch (e: any) { if (tab === current && force) $(`tab-${tab}`).replaceChildren(line(e.message, RED)) }
+  }
+  const reload = () => load(true)
+
+  async function poll() {
+    clearTimeout(timer)
+    let busy = false
+    try {
+      const { jobs } = await api('GET', 'state')
+      const active = jobs.filter((j: any) => ['queued', 'running'].includes(j.status))
+      busy = active.length > 0
+      const done = jobs.find((j: any) => j.endedAt)
+      const text = busy ? active.map((j: any) => `${JOBS[j.type]}: ${j.status === 'running' ? 'en marcha…' : 'en cola'}`).join(' · ')
+        : done && Date.now() - +new Date(done.endedAt) < 15 * 60_000 ? `${JOBS[done.type]}: ${done.message}` : ''
+      $('jobs').replaceChildren(...(text ? [el('div', { textContent: text, style: `color:${busy ? AMBER : done.status === 'error' ? RED : GREEN}` })] : []))
+      const mark = jobs.map((j: any) => j._id + j.status).join()
+      if (seen && (mark !== seen || (busy && current === 'videos'))) await load()
+      seen = mark
+    } catch {}
+    timer = setTimeout(poll, busy ? 3000 : 20_000)
+  }
+  const start = async (path: string, body: unknown = {}) => { await api('POST', path, body); await poll() }
+
+  document.addEventListener('admin:tab', (e) => { current = (e as CustomEvent).detail; last = ''; dirty = false; reload(); poll() })
+  for (const t of ['scripts', 'videos', 'settings']) $(`tab-${t}`).addEventListener('input', () => { dirty = true })
+  window.addEventListener('beforeunload', (e) => { if (dirty || uploading) e.preventDefault() })
+
+  // ——— Ideas ———
+  const KIND: Record<string, string> = { pregunta: 'Pregunta', queja: 'Queja', deseo: 'Deseo', propia: 'Tuya' }
+  PANES.ideas = async () => {
+    const { ideas } = await api('GET', 'ideas'), { matrix, videos } = await api('GET', 'matrix')
+    return [JSON.stringify([ideas, matrix, videos]), () => {
+      const mine = field('Anotar una idea tuya', '', { max: 200 })
+      const rank: Record<string, number> = { fijada: 0, nueva: 1, usada: 2 }
+      return [
+        el('div', { className: 'hint', textContent: 'El radar lee comentarios públicos sobre tus temas y los agrupa. No guarda quién los escribió, y los textos se borran a los 90 días.' }),
+        row(button('Buscar ideas ahora', () => start('radar'), 'btn'), button('Analizar creadores', () => start('matrix'))),
+        el('div', { style: 'margin-top:1.25rem' }, mine.node, button('Añadir', async () => { await api('POST', 'idea', { title: mine.input.value }); await reload() })),
+        section('Ideas', list(ideas.sort((a: any, b: any) => rank[a.status] - rank[b.status]).map(ideaCard), 'Aún no hay ideas. Pon tus temas en Ajustes y busca.')),
+        section('Qué funciona en tu sector',
+          matrix ? list(matrix.patterns.map((p: any) => card(head(p.pattern, badge(`${p.n} videos`, GRAY)), line(p.how))), 'Sin un patrón que se repita') : empty('Añade 2 o 3 creadores en Ajustes y analízalos.'),
+          matrix?.notes?.length ? line(matrix.notes.join('\n'), AMBER) : null,
+          videos.length ? fold('refs', `Videos destacados (${videos.length})`, list(videos.map((v: any) => card(
+            head(v.creator, badge(`${v.ratio}× su mediana`, GREEN)), line(`Gancho: ${v.hook || '—'}`), line(`Formato: ${v.format || '—'} · ${v.duration ? Math.round(v.duration) + ' s' : 'duración desconocida'}`),
+            line(`Estructura: ${v.structure || '—'}`), line(`Cierre: ${v.closing || '—'}`), v.hasTranscript ? null : line('Sin transcripción: análisis solo por su texto', AMBER), link(v.url, 'Ver video'))), '')) : null),
+      ]
+    }]
+  }
+  const ideaCard = (i: any) => {
+    const set = (status: string) => async () => { await api('POST', 'idea', { id: i._id, status }); await reload() }
+    return card(
+      head(i.title, badge(i.status === 'nueva' ? KIND[i.kind] : `${KIND[i.kind]} · ${i.status}`, i.status === 'fijada' ? GREEN : GRAY)),
+      i.why ? line(i.why) : null,
+      i.size ? el('div', { style: 'margin-top:.35rem' }, el('span', { className: 'date', textContent: `${i.size} comentarios · ` }), ...i.links.map((u: string, k: number) => link(u, `Fuente ${k + 1}`))) : null,
+      row(button('Escribir guion', async () => {
+        const note = prompt('¿Alguna indicación para este guion? (opcional)')
+        if (note !== null) await start('script', { id: i._id, note })
+      }, 'btn'), i.status === 'fijada' ? button('Soltar', set('nueva')) : button('Fijar', set('fijada')), button('Descartar', set('descartada'), 'btn danger')),
+    )
+  }
+
+  // ——— Guiones ———
+  const TEXTS: [string, string, number][] = [['facebook', 'Facebook', 4], ['instagram', 'Instagram', 4], ['linkedin', 'LinkedIn', 5], ['tiktok', 'TikTok', 3], ['youtubeTitle', 'YouTube: título', 0], ['youtubeDescription', 'YouTube: descripción', 4]]
+  PANES.scripts = async () => {
+    const { scripts } = await api('GET', 'scripts')
+    return [JSON.stringify(scripts), () => [
+      el('div', { className: 'hint', textContent: 'Corrige el guion a tu gusto, grábalo con el teléfono en vertical y sube el video desde aquí.' }),
+      list(scripts.map(scriptCard), 'Elige una idea y pulsa «Escribir guion».'),
+    ]]
+  }
+  function scriptCard(s: any) {
+    const f = {
+      title: field('Título', s.title, { max: 200 }), hook: field('Gancho', s.hook, { rows: 2 }), body: field('Desarrollo', s.body, { rows: 7 }), closing: field('Cierre', s.closing, { rows: 2 }),
+      screen: field('En pantalla (uno por línea)', s.screen.join('\n'), { rows: 4 }), hashtags: field('Hashtags (separados por coma)', s.hashtags.join(', ')),
+    }
+    const texts = TEXTS.map(([k, name, rows]) => [k, field(name, s.texts[k] || '', { rows })] as const)
+    const warn = el('div', { role: 'status' })
+    return card(
+      head(s.title, badge(`~${s.seconds} s`, s.seconds > 65 ? AMBER : GRAY)),
+      line([s.hookType, s.format, s.topic].filter(Boolean).join(' · ')),
+      fold('r' + s._id, 'Leer', el('div', { textContent: [s.hook, s.body, s.closing].join('\n\n'), style: 'white-space:pre-wrap;font-size:1.05rem' }), line('En pantalla: ' + s.screen.join(' · '))),
+      fold('e' + s._id, 'Corregir guion y textos', ...Object.values(f).map(v => v.node), ...texts.map(([, v]) => v.node), warn,
+        button('Guardar cambios', async () => {
+          const { warnings } = await api('POST', 'script-save', { id: s._id, title: f.title.input.value, hook: f.hook.input.value, body: f.body.input.value, closing: f.closing.input.value, screen: split(f.screen.input.value), hashtags: f.hashtags.input.value.split(','), texts: Object.fromEntries(texts.map(([k, v]) => [k, v.input.value])) })
+          dirty = false
+          if (!warnings.length) return reload()
+          warn.replaceChildren(line('Guardado, pero revisa esto:\n' + warnings.map((w: string) => '· ' + w).join('\n'), AMBER))
+        }, 'btn')),
+      uploader('Subir grabación', { scriptId: s._id }),
+      row(button('Eliminar guion', async () => { if (confirm('¿Eliminar este guion?')) { await api('DELETE', `scripts?id=${s._id}`); await reload() } }, 'btn danger')),
+    )
+  }
+
+  // ——— subida por trozos: si se corta la red, sigue donde quedó ———
+  let uploading = false
+  function uploader(label: string, data: Record<string, unknown>, options: () => Record<string, unknown> = () => ({})) {
+    const msg = el('div', { className: 'line', role: 'status' })
+    const input = el('input', { type: 'file', accept: 'video/*', style: 'display:none' }) as HTMLInputElement
+    const b = button(label, () => input.click(), 'btn')
+    input.addEventListener('input', e => e.stopPropagation())
+    input.onchange = async () => {
+      const file = input.files?.[0]
+      if (!file || uploading) return
+      uploading = true; b.disabled = true
+      try {
+        const { id, chunk } = await api('POST', 'upload', { size: file.size, ...data, ...options() })
+        let at = 0, fails = 0
+        while (at < file.size) {
+          msg.textContent = `Subiendo… ${Math.round(100 * at / file.size)} %. No cierres esta página.`
+          try {
+            const r = await send(`studio/chunk/${id}?offset=${at}`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: file.slice(at, at + chunk) })
+            at = r.size; fails = 0
+          } catch (e) {
+            if (++fails > 6) throw e
+            msg.textContent = 'Se cortó la conexión, reintentando…'
+            await new Promise(r => setTimeout(r, 2000 * fails))
+          }
+        }
+        await api('POST', 'upload-finish', { id })
+        msg.textContent = 'Subido'
+        dirty = false
+        goTab('videos')
+      } catch (e: any) { msg.textContent = e.message }
+      uploading = false; b.disabled = false; input.value = ''
+    }
+    return el('div', { style: 'margin-top:.75rem' }, b, input, msg)
+  }
+
+  // ——— Videos ———
+  let styles: any = { base: {}, styles: [], fonts: [] }
+  const styleOptions = (): [string, string][] => [['', 'Base'], ...styles.styles.map((s: any) => [s._id, s.name] as [string, string])]
+  PANES.videos = async () => {
+    const [v, st] = await Promise.all([api('GET', 'videos'), api('GET', 'styles')])
+    styles = st
+    const { space, ...rest } = v
+    return [JSON.stringify([rest, st]), () => {
+      const style = select(styleOptions(), '', 'Estilo')
+      return [
+        el('div', { className: 'hint', textContent: 'Sube lo grabado: se quitan silencios y tomas repetidas, se añaden subtítulos y rótulos, y queda en vertical. Revísalo antes de publicar.' }),
+        style.node, uploader('Subir video sin guion', {}, () => ({ styleId: style.input.value })),
+        section('Videos', list(v.videos.map(videoCard), 'Aún no hay videos.'), line(`Espacio libre en el servidor: ${(space.freeBytes / 1024 ** 3).toFixed(1)} GB`)),
+        section('Estilos', el('div', { className: 'hint', textContent: 'Sube un video cuyo estilo te guste y Claude propone un perfil parecido. El video se borra después.' }),
+          uploader('Crear estilo desde un video', { kind: 'reference' }),
+          ...v.references.map((r: any) => card(head('Video de referencia', badge(r.status === 'error' ? 'Falló' : r.step || 'Subiendo', r.status === 'error' ? RED : AMBER)), r.error ? line(r.error, RED) : null,
+            row(r.status === 'error' ? button('Reintentar', async () => { await start('video-retry', { id: r._id }); await reload() }) : null, button('Eliminar', () => removeVideo(r._id), 'btn danger')))),
+          el('div', { className: 'list', style: 'margin-top:1rem' }, ...st.styles.map((s: any) => styleCard(s)), styleCard(null))),
+      ]
+    }]
+  }
+  const removeVideo = async (id: string) => { if (confirm('¿Eliminar este video y su grabación?')) { await api('DELETE', `videos?id=${id}`); await reload() } }
+
+  function videoCard(v: any) {
+    const state: [string, string] = v.status === 'ready' ? ['Listo para revisar', GREEN] : v.status === 'error' ? ['Falló', RED] : [v.status === 'uploading' ? 'Subida incompleta' : v.step || 'En cola', AMBER]
+    return card(
+      head(v.title || 'Sin guion', badge(...state)), line(when(v.createdAt)),
+      v.error ? line(v.error, RED) : null,
+      v.outSeconds ? line(`${Math.round(v.outSeconds)} s de ${Math.round(v.duration)} s grabados`) : null,
+      v.outSeconds > 90 ? line('Pasa de 90 s: Facebook no lo aceptará como reel', AMBER) : null,
+      v.status === 'ready' ? el('video', { src: `${API}/api/media/${v.out}`, controls: true, playsInline: true, preload: 'metadata' }) : null,
+      v.words && ['ready', 'error'].includes(v.status) ? fold('v' + v._id, 'Corregir cortes, subtítulos y rótulos', editor(v)) : null,
+      row(v.status === 'ready' ? button('Usar para publicar', () => { document.dispatchEvent(new CustomEvent('studio:publish', { detail: v._id })) }, 'btn') : null,
+        v.status === 'error' ? button('Reintentar', async () => { await start('video-retry', { id: v._id }); await reload() }) : null,
+        ['queued', 'working'].includes(v.status) ? null : button('Eliminar', () => removeVideo(v._id), 'btn danger')),
+    )
+  }
+
+  // Un toque en una palabra hace lo que diga el modo elegido.
+  function editor(v: any) {
+    const removed = new Set<number>(v.removed), texts: string[] = v.words.map((w: any) => w.text), labels = new Map<number, string>(v.labels.map((l: any) => [l.word, l.text]))
+    let mode = 'cut'
+    const style = select(styleOptions(), v.styleId || '', 'Estilo')
+    const words = el('div', { className: 'words' }), tags = el('div')
+    const paint = (b: HTMLElement, i: number) => { b.textContent = texts[i]; b.className = `word${removed.has(i) ? ' off' : ''}${labels.has(i) ? ' tagged' : ''}`; b.setAttribute('aria-pressed', String(removed.has(i))) }
+    const showTags = () => tags.replaceChildren(...[...labels].sort((a, b) => a[0] - b[0]).map(([i, t]) => line(`Rótulo en «${texts[i]}»: ${t}`)))
+    words.append(...texts.map((_, i) => {
+      const b = el('button', { type: 'button' })
+      paint(b, i)
+      b.onclick = () => {
+        if (mode === 'cut') removed.has(i) ? removed.delete(i) : removed.add(i)
+        else {
+          const t = prompt(mode === 'fix' ? 'Corregir subtítulo' : 'Texto del rótulo (vacío lo quita)', mode === 'fix' ? texts[i] : labels.get(i) || '')
+          if (t === null) return
+          if (mode === 'fix') texts[i] = t.trim() || texts[i]
+          else t.trim() ? labels.set(i, t.trim()) : labels.delete(i)
+        }
+        dirty = true; paint(b, i); showTags()
+      }
+      return b
+    }).flatMap(b => [b, ' ']))
+    const modes = el('div', { className: 'modes', role: 'group' }, ...[['cut', 'Quitar o recuperar'], ['fix', 'Corregir texto'], ['label', 'Poner rótulo']].map(([m, name]) => {
+      const b = el('button', { type: 'button', className: 'btn ghost small', textContent: name })
+      b.setAttribute('aria-pressed', String(m === mode))
+      b.onclick = () => { mode = m; modes.querySelectorAll('button').forEach((x: Element) => x.setAttribute('aria-pressed', String(x === b))) }
+      return b
+    }))
+    showTags()
+    return el('div', {}, line('Elige qué hacer y toca una palabra. Lo tachado no sale en el video.'), modes, words, tags,
+      v.reasons?.length ? line('Cortes propuestos: ' + v.reasons.join('; ')) : null, el('div', { style: 'height:.75rem' }), style.node,
+      button('Guardar y volver a editar', async () => {
+        await api('POST', 'video-save', { id: v._id, removed: [...removed], texts, labels: [...labels].map(([word, text]) => ({ word, text })), styleId: style.input.value || null })
+        await reload(); await poll()
+      }, 'btn'))
+  }
+
+  function styleCard(s: any) {
+    const v = s || { ...styles.base, name: '' }
+    const n = (label: string, key: string) => field(label, String(v[key]), { type: 'number' })
+    const name = field('Nombre', v.name, { max: 60 }), font = select(styles.fonts.map((f: string) => [f, f]), v.font, 'Letra')
+    const nums: Record<string, ReturnType<typeof field>> = { size: n('Tamaño (48-140)', 'size'), y: n('Altura (500 arriba, 1500 abajo)', 'y'), wordsPer: n('Palabras por subtítulo', 'wordsPer'), maxSilence: n('Pausa máxima en segundos', 'maxSilence') }
+    nums.maxSilence.input.step = '0.05'
+    const colors: Record<string, ReturnType<typeof field>> = Object.fromEntries([['color', 'Texto'], ['highlight', 'Palabra activa'], ['outline', 'Borde'], ['labelColor', 'Rótulo'], ['labelBg', 'Fondo del rótulo']].map(([k, l]) => [k, field(l, v[k].toLowerCase(), { type: 'color' })]))
+    const tick = (label: string, on: boolean) => { const i = el('input', { type: 'checkbox', checked: on }) as HTMLInputElement; return { i, node: el('label', { className: 'check' }, i, label) } }
+    const upper = tick('Mayúsculas', v.uppercase), labels = tick('Mostrar rótulos', v.labels)
+    return card(fold('s' + (s?._id || 'new'), s ? s.name : 'Crear estilo a mano', name.node, font.node,
+      el('div', { className: 'row' }, nums.size.node, nums.y.node), el('div', { className: 'row' }, nums.wordsPer.node, nums.maxSilence.node),
+      el('div', { className: 'swatches' }, ...Object.values(colors).map(c => c.node)), upper.node, labels.node,
+      row(button('Guardar estilo', async () => {
+        const vals = (o: typeof nums) => Object.fromEntries(Object.entries(o).map(([k, f]) => [k, f.input.value]))
+        await api('POST', 'styles', { id: s?._id, name: name.input.value, font: font.input.value, ...vals(nums), ...vals(colors), uppercase: upper.i.checked, labels: labels.i.checked })
+        await reload()
+      }, 'btn'), s ? button('Eliminar', async () => { if (confirm('¿Eliminar este estilo?')) { await api('DELETE', `styles?id=${s._id}`); await reload() } }, 'btn danger') : null)))
+  }
+
+  // ——— Resultados ———
+  const AGE: Record<string, string> = { h24: '24 h', d7: '7 días', d28: '28 días' }
+  const social = client('social')
+  PANES.results = async () => {
+    const r = await api('GET', 'results')
+    return [JSON.stringify(r), () => {
+      const mine = field('Añadir un aprendizaje tuyo', '', { max: 400 })
+      return [
+        el('div', { className: 'hint', textContent: 'Las vistas se miden a las 24 h, 7 y 28 días. Anota los contactos y ventas de cada pieza: pesan más que las vistas al decidir qué hacer después.' }),
+        row(button('Hacer informe ahora', () => start('report'), 'btn')),
+        r.reports.length ? section('Último informe', reportCard(r.reports[0]), r.reports.length > 1 ? fold('reports', 'Anteriores', list(r.reports.slice(1).map(reportCard), '')) : null) : null,
+        section('Aprendizajes', list(r.lessons.map(lessonCard), 'Aún no hay. Salen de los informes y entran solos en los guiones siguientes.'),
+          el('div', { style: 'margin-top:1rem' }, mine.node, button('Añadir', async () => { await api('POST', 'lesson', { text: mine.input.value }); await reload() }))),
+        section('Piezas publicadas', list(r.pieces.map(resultCard), 'Todavía no hay piezas publicadas.')),
+      ]
+    }]
+  }
+  const reportCard = (r: any) => card(head(when(r.createdAt), badge(`${r.n} piezas`, GRAY)), line(r.summary, 'var(--text)'),
+    r.worked.length ? line('Funcionó:\n' + r.worked.map((t: string) => '· ' + t).join('\n'), GREEN) : null, r.failed.length ? line('No funcionó:\n' + r.failed.map((t: string) => '· ' + t).join('\n'), AMBER) : null)
+  const lessonCard = (l: any) => card(
+    head(l.text, badge(l.hypothesis ? 'Hipótesis' : 'Se aplica', l.hypothesis ? AMBER : GREEN)), line(l.n ? `${l.evidence} (${l.n} piezas)` : l.evidence),
+    row(button(l.hypothesis ? 'Dar por bueno' : 'Pasar a hipótesis', async () => { await api('POST', 'lesson', { id: l._id, text: l.text, hypothesis: !l.hypothesis }); await reload() }),
+      button('Quitar', async () => { await api('DELETE', `lesson?id=${l._id}`); await reload() }, 'btn danger')))
+  function resultCard(p: any) {
+    const num = (label: string, v: any) => field(label, v == null ? '' : String(v), { type: 'number' })
+    const leads = num('Contactos', p.leads), sales = num('Ventas', p.sales)
+    const manual = p.manual.map((c: string) => [c, num(`Vistas en ${NAMES[c]}`, p.networks.find((n: any) => n.channel === c)?.views)] as const)
+    return card(
+      head(p.title, badge(p.ratio == null ? 'Sin comparación aún' : `${p.ratio}× tu mediana`, p.ratio == null ? GRAY : p.ratio >= 1 ? GREEN : AMBER)),
+      line([p.meta.hookType, p.meta.format, p.meta.topic, p.meta.seconds && `${p.meta.seconds} s`, p.meta.style && `estilo ${p.meta.style}`].filter(Boolean).join(' · ')),
+      ...p.networks.map((n: any) => line(`${NAMES[n.channel]} (${n.manual ? 'a mano, ' : ''}${AGE[n.tag]}): ` + [
+        n.views != null && `${n.views} vistas`, n.reach != null && `${n.reach} de alcance`, n.saves != null && `${n.saves} guardados`, n.retention != null && `${Math.round(n.retention)} % de retención`, n.avgWatch != null && `${Math.round(n.avgWatch)} s vistos de media`].filter(Boolean).join(' · '))),
+      ...p.notes.map((t: string) => line(t, AMBER)),
+      line(`${p.clicks} clics · ${p.leads} contactos · ${p.sales} ventas`),
+      fold('m' + p.id, 'Anotar resultados', el('div', { className: 'row' }, leads.node, sales.node), ...manual.map(([, f]: any) => f.node),
+        button('Guardar', async () => { await social('POST', 'results', { id: p.id, leads: leads.input.value, sales: sales.input.value, views: Object.fromEntries(manual.map(([c, f]: any) => [c, f.input.value])) }); await reload() }, 'btn')))
+  }
+
+  // ——— Ajustes ———
+  PANES.settings = async () => {
+    const { config: c, usage, ready } = await api('GET', 'state')
+    return [JSON.stringify([c, usage, ready]), () => {
+      const f = {
+        topics: field('Temas que vigila el radar (uno por línea)', c.topics.join('\n'), { rows: 4, hint: 'Cada tema son 4 lecturas de Apify: empieza con 2 o 3.' }),
+        creators: field('Creadores de referencia (uno por línea: red y usuario)', c.creators.map((x: any) => `${x.network} ${x.handle}`).join('\n'), { rows: 3, hint: 'Ejemplo: tiktok usuario · instagram usuario · youtube usuario' }),
+        offer: field('Qué ofreces y a quién', c.offer, { rows: 4 }), prices: field('Precios que el guion puede mencionar (uno por línea)', c.prices.join('\n'), { rows: 2 }),
+        voice: field('Tu forma de hablar', c.voice, { rows: 4 }), banned: field('Frases prohibidas (una por línea)', c.banned.join('\n'), { rows: 4 }),
+        cta: field('Llamada a la acción', c.cta), ctaUrl: field('Enlace de destino', c.ctaUrl, { type: 'url', hint: 'En los textos, {enlace} se cambia por un enlace corto que cuenta clics por red.' }),
+      }
+      const usd = field('Tope de Apify al mes (US$)', String(c.apifyMonthlyUsd), { type: 'number' }), calls = field('Tope de llamadas a Claude al día', String(c.claudeDailyCalls), { type: 'number' })
+      usd.input.step = '0.5'
+      const weekly = el('input', { type: 'checkbox', checked: c.weekly }) as HTMLInputElement
+      const day = select(['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'].map((d, i) => [String(i), d]), String(c.weekday), 'Día'), hour = select(Array.from({ length: 24 }, (_, i) => [String(i), `${i}:00`]), String(c.hour), 'Hora de Lima')
+      const ai = el('div', { role: 'status' }), saved = el('div', { role: 'status' })
+      const need = (ok: boolean, name: string, what: string) => line(`${ok ? '✓' : '✗'} ${name}${ok ? '' : ` — ${what}`}`, ok ? GREEN : AMBER)
+      return [
+        card(el('strong', { textContent: 'Servicios' }),
+          need(ready.claude, 'Claude', 'falta ANTHROPIC_API_KEY'), need(ready.apify, 'Apify (radar y creadores)', 'falta APIFY_TOKEN'), need(ready.transcribe, 'Transcripción (edición)', 'falta TRANSCRIBE_API_KEY'),
+          need(ready.publicUrl, 'Dirección pública', 'falta API_PUBLIC_URL'), need(ready.secrets, 'Cifrado de las redes', 'falta SECRETS_KEY'),
+          line(`Este mes: US$${usage.apifyUsd.toFixed(2)} de US$${c.apifyMonthlyUsd} en Apify. Hoy: ${usage.claudeCalls} de ${c.claudeDailyCalls} llamadas a Claude.`),
+          row(button('Comprobar la clave de Claude', async () => { const r = await api('POST', 'check-ai'); ai.replaceChildren(line(r.message, r.ok ? GREEN : RED)) })), ai),
+        section('Tu contenido', ...Object.values(f).map(x => x.node)),
+        section('Límites y automatización', el('div', { className: 'row' }, usd.node, calls.node),
+          el('label', { className: 'check' }, weekly, 'Cada semana: analizar creadores, buscar ideas y hacer el informe'), el('div', { className: 'row' }, day.node, hour.node)),
+        button('Guardar ajustes', async () => {
+          await api('POST', 'config', {
+            topics: split(f.topics.input.value), creators: split(f.creators.input.value).map(l => { const [network, ...h] = l.split(/\s+/); return { network: network.toLowerCase(), handle: h.join('') } }),
+            offer: f.offer.input.value, prices: split(f.prices.input.value), voice: f.voice.input.value, banned: split(f.banned.input.value), cta: f.cta.input.value, ctaUrl: f.ctaUrl.input.value,
+            apifyMonthlyUsd: usd.input.value, claudeDailyCalls: calls.input.value, weekly: weekly.checked, weekday: day.input.value, hour: hour.input.value,
+          })
+          dirty = false
+          saved.replaceChildren(line('Guardado', GREEN))
+        }, 'btn'), saved,
+      ]
+    }]
+  }
+</script>
