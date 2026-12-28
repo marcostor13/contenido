@@ -5,8 +5,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
-# Astro la incrusta al compilar: si cambia, hay que volver a desplegar.
-ARG PUBLIC_API_URL=https://apicontent.marcostorresalarcon.com
+# Vacía: la API va por el mismo dominio (ver nginx.conf). Astro la incrusta al compilar.
+ARG PUBLIC_API_URL=
 ENV PUBLIC_API_URL=$PUBLIC_API_URL
 RUN npm run build
 
